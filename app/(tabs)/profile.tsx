@@ -24,6 +24,7 @@ import {
   Pressable,
   AppState,
   Keyboard,
+  InteractionManager,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -486,17 +487,68 @@ export default function ProfileScreen() {
 
   useEffect(() => {
     if (online && myIdRef.current) {
+      if (!focusedRef.current) {
+        dirtyRef.current = true;
+        return;
+      }
       loadProfile();
     }
   }, [online, loadProfile]);
 
-  // Tab par wapas aane par silent refresh (15s se pehle nahi)
+  // Focus tracking (ref => koi re-render nahi). Jab Settings/koi aur screen upar ho,
+  // background reloads pause rehte hain taaki navigation animation smooth rahe.
+  const focusedRef = useRef(true);
+  const dirtyRef = useRef(false);
+  const prefetchedRef = useRef(false);
+
+  // Tab par wapas aane par silent refresh (15s se pehle nahi, ya jab events miss hue ho)
   useFocusEffect(
     useCallback(() => {
-      if (Date.now() - lastLoadRef.current > 15000 && isOnline()) {
-        loadProfileRef.current();
+      focusedRef.current = true;
+
+      const stale = Date.now() - lastLoadRef.current > 15000;
+      if ((stale || dirtyRef.current) && isOnline()) {
+        dirtyRef.current = false;
+        // transition khatam hone ke baad, taaki slide ke beech heavy re-render na ho
+        const h = InteractionManager.runAfterInteractions(() => {
+          loadProfileRef.current();
+        });
+        // Settings ko idle time me pehle se load kar lo => tap par turant khule
+        if (!prefetchedRef.current) {
+          prefetchedRef.current = true;
+          const t = setTimeout(() => {
+            try {
+              (router as any).prefetch?.('/settings');
+            } catch {}
+          }, 1200);
+          return () => {
+            focusedRef.current = false;
+            h.cancel();
+            clearTimeout(t);
+          };
+        }
+        return () => {
+          focusedRef.current = false;
+          h.cancel();
+        };
       }
-    }, [])
+
+      if (!prefetchedRef.current) {
+        prefetchedRef.current = true;
+        const t = setTimeout(() => {
+          try {
+            (router as any).prefetch?.('/settings');
+          } catch {}
+        }, 1200);
+        return () => {
+          focusedRef.current = false;
+          clearTimeout(t);
+        };
+      }
+      return () => {
+        focusedRef.current = false;
+      };
+    }, [router])
   );
 
   // ============================================================
@@ -515,6 +567,11 @@ export default function ProfileScreen() {
     const triggerReload = () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
+        // Settings/dusri screen upar hai => abhi reload nahi, wapas aane par karenge
+        if (!focusedRef.current) {
+          dirtyRef.current = true;
+          return;
+        }
         loadProfileRef.current();
       }, 500);
     };
