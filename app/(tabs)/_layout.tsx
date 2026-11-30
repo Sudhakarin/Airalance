@@ -144,6 +144,7 @@ function useUnreadCount() {
   useEffect(() => {
     let mounted = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let cacheTimer: ReturnType<typeof setTimeout> | null = null;
     let channel: any = null;
     let unsubNet: (() => void) | null = null;
     let myId: string | null = null;
@@ -236,7 +237,9 @@ function useUnreadCount() {
 
     // ✅ Schedule: local refresh NOW + network sync debounced
     const schedule = () => {
-      fromCache();
+      // burst of realtime events => ek hi local SQLite read (JS thread free rahe)
+      if (cacheTimer) clearTimeout(cacheTimer);
+      cacheTimer = setTimeout(fromCache, 150);
       if (timer) clearTimeout(timer);
       timer = setTimeout(fromNetwork, 600);
     };
@@ -280,6 +283,7 @@ function useUnreadCount() {
     return () => {
       mounted = false;
       if (timer) clearTimeout(timer);
+      if (cacheTimer) clearTimeout(cacheTimer);
       if (channel) supabase.removeChannel(channel);
       if (unsubNet) unsubNet();
       appSub.remove();
