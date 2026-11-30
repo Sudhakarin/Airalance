@@ -68,6 +68,7 @@ import IncomingCallBridge from '../components/IncomingCallBridge';
 import BanGuard from '../components/BanGuard';
 import AppDialogHost from '../components/AppDialogHost';
 import PermissionsSync from '../components/PermissionsSync';
+import UsageTracker from '../components/UsageTracker';
 import PermissionPrompts from '../components/PermissionPrompts';
 import {
   runPermissionFlow,
@@ -596,6 +597,7 @@ export default function RootLayout() {
           <CallProvider>
             <IncomingCallBridge />
             <BanGuard />
+            <UsageTracker />
             <PermissionsSync />
             <PermissionPrompts />
             <AppDialogHost />
