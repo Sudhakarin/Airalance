@@ -7,7 +7,7 @@
 // ✅ FIX: myId from cached getCurrentUserId (works offline on cold start)
 // ✅ FIX: search query sanitized (commas/brackets no longer break the filter)
 // ✅ FIX: fetchNotificationCount wrapped in try/catch
-// ✅ NEW: Games section under Suggestions — Block Blitz, Four in a Row, Ludo, Carrom, Arrow Puzzle (app/games/*)
+// ✅ NEW: Games section under Suggestions — AIRA GP, Block Blitz, Four in a Row, Ludo, Carrom, Arrow Puzzle (app/games/*)
 
 import { useEffect, useState, useCallback, useRef } from 'react';
 import {
@@ -54,6 +54,7 @@ type GameItem = {
   title: string;
   sub: string;
   route:
+    | '/games/racer'
     | '/games/ludo'
     | '/games/carrom'
     | '/games/arrow'
@@ -62,6 +63,7 @@ type GameItem = {
 };
 
 const GAMES: GameItem[] = [
+  { key: 'racer', title: 'AIRA GP', sub: 'Street racing · drift, nitro, 8 racers', route: '/games/racer' },
   { key: 'blitz', title: 'Block Blitz', sub: 'Drag blocks · clear lines · beat your best', route: '/games/blitz' },
   { key: 'four', title: 'Four in a Row', sub: 'Drop discs · outsmart the Computer', route: '/games/four' },
   { key: 'ludo', title: 'Ludo', sub: 'Pick your colour · 2 or 4 players', route: '/games/ludo' },
@@ -70,6 +72,14 @@ const GAMES: GameItem[] = [
 ];
 
 function GameTile({ id }: { id: string }) {
+  if (id === 'racer') {
+    return (
+      <LinearGradient colors={['#2A1454', '#0A0C12']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.gameTile, { alignItems: 'center', justifyContent: 'center' }]}>
+        <Ionicons name="car-sport" size={27} color="#22D3B8" />
+        <View style={{ position: 'absolute', bottom: 7, left: 9, right: 9, height: 3, borderRadius: 2, backgroundColor: '#7C5CFF' }} />
+      </LinearGradient>
+    );
+  }
   if (id === 'blitz') {
     const cells = ['#A78BFA', '#F472B6', '#FBBF24', '#34D399'];
     return (
