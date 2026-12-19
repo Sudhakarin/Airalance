@@ -115,6 +115,15 @@ async function sendFcmMessage(
       // draws the WhatsApp-style full-screen call notification (notifee).
       // ============================================================
       fcmPayload.message.android = { priority: 'HIGH', ttl: '60s' };
+      // iOS: without an APNs payload this push never wakes the app, so the
+      // CallKit UI cannot appear. A background (content-available) push lets
+      // the background handler run and report the call to CallKit; if it does
+      // not ack within 3s, the alert safety-net below still fires.
+      // NOTE: reliable WhatsApp-style iOS ringing needs PushKit VoIP pushes.
+      fcmPayload.message.apns = {
+        headers: { 'apns-priority': '5', 'apns-push-type': 'background' },
+        payload: { aps: { 'content-available': 1 } },
+      };
     } else if (message.isCall) {
       // ============================================================
       // SYSTEM notification — guaranteed to be shown by Google Play Services,

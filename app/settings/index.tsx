@@ -48,6 +48,7 @@ import { supabase } from '../../lib/supabase';
 import { getCurrentUserId, invalidateUserIdCache } from '../../lib/auth';
 import { isOnline } from '../../lib/network';
 import { dbWipeAll } from '../../lib/db';
+import { clearPushTokens } from '../../lib/pushTokens';
 import Avatar from '../../components/Avatar';
 import VerifiedBadge from '../../components/VerifiedBadge';
 // Heavy panels: tabhi load hote hain jab user wo screen kholta hai (Settings open hone par freeze nahi)
@@ -418,6 +419,7 @@ export default function SettingsScreen() {
     } catch (err) {
       console.warn('[logout] SQLite wipe failed:', err);
     }
+    await clearPushTokens(uid);
     invalidateUserIdCache();
     try {
       await supabase.auth.signOut();

@@ -26,7 +26,7 @@ import React, {
   useCallback,
   ReactNode,
 } from 'react';
-import { Platform, Vibration } from 'react-native';
+import { AppState, Platform, Vibration } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { getCurrentUserId } from '../lib/auth';
@@ -68,6 +68,8 @@ import { hapticMedium, hapticSuccess, hapticError } from '../lib/haptics';
 import {
   cancelCallNotification,
   isCallNotificationAvailable,
+  showIncomingCallNotification,
+  ackRinging,
 } from '../lib/callNotification';
 import { onForegroundMessage } from '../lib/fcm';
 import { getCallPerson, pickName } from '../lib/callProfile';
@@ -262,6 +264,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const callStateRef = useRef<CallState>('idle');
   callStateRef.current = callState;
   const pendingAutoAnswerRef = useRef<string | null>(null);
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const openIncomingRef = useRef<
+    ((callId: string, autoAnswer: boolean) => Promise<void>) | null
+  >(null);
 
   // "Allow for calls" popup — only on the FIRST tap of the call button
   const [setupVisible, setSetupVisible] = useState(false);
@@ -476,7 +482,20 @@ export function CallProvider({ children }: { children: ReactNode }) {
     if (Platform.OS === 'web') return;
     let unsub: any;
     try {
-      unsub = onForegroundMessage((data: any) => {
+      unsub = onForegroundMessage((raw: any) => {
+        // Expo push wraps the payload as a JSON string in data.body
+        let data = raw;
+        if (raw && !raw.screen && typeof raw.body === 'string') {
+          try {
+            data = { ...raw, ...JSON.parse(raw.body) };
+          } catch {}
+        }
+        if (data?.screen === 'call' && data?.callId) {
+          // Backup path: if the realtime incoming-call subscription missed
+          // this call, the push still opens the ringing UI in foreground.
+          openIncomingRef.current?.(String(data.callId), false);
+          return;
+        }
         if (data?.screen === 'call_cancel') {
           if (data?.callId && data?.status) {
             forceStatusHandlers.get(String(data.callId))?.(String(data.status));
@@ -580,77 +599,115 @@ export function CallProvider({ children }: { children: ReactNode }) {
     return unregister;
   }, [callState, cleanup, logByCallId, logCallOnce, router]);
 
+  // Track the signed-in user. The incoming-call listener must (re)subscribe
+  // whenever auth becomes ready or the account changes — reading the user
+  // once at mount raced session restore, so after a cold start / fresh login
+  // the app often never listened for incoming calls at all.
   useEffect(() => {
-    (async () => {
-      const uid = await getCurrentUserId();
-      myIdRef.current = uid;
-    })();
+    let mounted = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        const uid = data?.session?.user?.id ?? null;
+        myIdRef.current = uid;
+        setAuthUserId(uid);
+      })
+      .catch(() => {});
+    const { data: authSub } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        const uid = session?.user?.id ?? null;
+        myIdRef.current = uid;
+        setAuthUserId(uid);
+      }
+    );
+    return () => {
+      mounted = false;
+      authSub.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
-    let unsub: (() => void) | null = null;
+    if (!authUserId) return;
+    myIdRef.current = authUserId;
 
-    (async () => {
-      const uid = await getCurrentUserId();
-      if (!uid) return;
-      myIdRef.current = uid;
+    const unsub = subscribeToIncomingCalls(authUserId, async (incomingCall) => {
+      if (callStateRef.current !== 'idle') return;
+      if (callIdRef.current === incomingCall.id) return;
 
-      unsub = subscribeToIncomingCalls(uid, async (incomingCall) => {
-        if (callState !== 'idle') return;
+      const age = Date.now() - new Date(incomingCall.created_at).getTime();
+      if (age > INCOMING_AGE_MAX_MS) return;
 
-        const age = Date.now() - new Date(incomingCall.created_at).getTime();
-        
-        // ✅ FIX: Increased age limit for slow networks
-        if (age > INCOMING_AGE_MAX_MS) return;
+      const person = await getCallPerson(incomingCall.caller_id);
+      if (callStateRef.current !== 'idle') return;
 
-        const person = await getCallPerson(incomingCall.caller_id);
+      setRemoteUserInfo({
+        id: incomingCall.caller_id,
+        name: person.name,
+        avatar: person.avatar,
+      });
 
-        setRemoteUserInfo({
-          id: incomingCall.caller_id,
-          name: person.name,
-          avatar: person.avatar,
-        });
+      setCurrentCall(incomingCall);
+      activeCallRef.current = incomingCall;
+      callIdRef.current = incomingCall.id;
+      setCallState('ringing');
+      hapticMedium();
 
-        setCurrentCall(incomingCall);
-        activeCallRef.current = incomingCall;
-        callIdRef.current = incomingCall.id;
-        setCallState('ringing');
-        hapticMedium();
+      try {
+        Vibration.vibrate([0, 1000, 1000], true);
+      } catch {}
 
-        try {
-          Vibration.vibrate([0, 1000, 1000], true);
-        } catch {}
+      displayIncomingCall(
+        incomingCall.id,
+        person.name,
+        incomingCall.call_type === 'video'
+      );
 
-        displayIncomingCall(
-          incomingCall.id,
-          person.name,
-          incomingCall.call_type === 'video'
-        );
-
+      if (AppState.currentState === 'active') {
         router.push(
           `/call/${incomingCall.id}?role=receiver&type=${incomingCall.call_type}`
         );
+      } else if (Platform.OS === 'android') {
+        // App is in background: navigating does not bring UI to the home /
+        // lock screen. Show the full-screen incoming-call notification.
+        showIncomingCallNotification(
+          {
+            screen: 'call',
+            callId: incomingCall.id,
+            callType: incomingCall.call_type,
+            callerId: incomingCall.caller_id,
+            callerName: person.name,
+          },
+          person.name,
+          incomingCall.call_type === 'video'
+        )
+          .then((shown) => {
+            if (shown) ackRinging(incomingCall.id).catch(() => {});
+          })
+          .catch(() => {});
+      }
 
-        if (unsubCallRef.current) {
-          try {
-            unsubCallRef.current();
-          } catch {}
-          unsubCallRef.current = null;
+      if (unsubCallRef.current) {
+        try {
+          unsubCallRef.current();
+        } catch {}
+        unsubCallRef.current = null;
+      }
+
+      unsubCallRef.current = subscribeCallWithPoll(
+        incomingCall.id,
+        async (updated) => {
+          handleRemoteTermination(updated);
         }
-
-        unsubCallRef.current = subscribeCallWithPoll(
-          incomingCall.id,
-          async (updated) => {
-            handleRemoteTermination(updated);
-          }
-        );
-      });
-    })();
+      );
+    });
 
     return () => {
-      if (unsub) unsub();
+      try {
+        unsub();
+      } catch {}
     };
-  }, [callState, handleRemoteTermination, router]);
+  }, [authUserId, handleRemoteTermination, router]);
 
   const setupPeerConnection = useCallback(
     async (
@@ -1159,6 +1216,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
     },
     [presentIncomingCall]
   );
+
+  openIncomingRef.current = openIncomingFromPush;
 
   // "Answer" tapped on the notification → accept as soon as state is ringing
   useEffect(() => {
