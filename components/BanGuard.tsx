@@ -31,6 +31,7 @@ import { supabase } from '../lib/supabase';
 import { getCurrentUserId, invalidateUserIdCache } from '../lib/auth';
 import { isOnline } from '../lib/network';
 import { dbWipeAll } from '../lib/db';
+import { clearPushTokens } from '../lib/pushTokens';
 import { fetchMyBanStatus, submitBanAppeal } from '../lib/ban';
 import type { BanStatus } from '../lib/ban';
 
@@ -172,6 +173,7 @@ export default function BanGuard() {
     } catch (err) {
       console.warn('[ban] SQLite wipe failed:', err);
     }
+    await clearPushTokens(uid);
     invalidateUserIdCache();
     try {
       await supabase.auth.signOut();

@@ -60,6 +60,7 @@ import { CallProvider } from '../contexts/CallContext';
 import {
   getFcmToken,
   onFcmTokenRefresh,
+  onForegroundMessage,
   onNotificationOpenedApp,
 } from '../lib/fcm';
 import { useOTAUpdate } from '../lib/useOTAUpdate';
@@ -129,6 +130,8 @@ export default function RootLayout() {
   const [authReady, setAuthReady] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
   const [notifGranted, setNotifGranted] = useState(false);
+  const pathnameRef = useRef<string | null>(null);
+  pathnameRef.current = pathname;
   const pushRegisteredForUserRef = useRef<string | null>(null);
   const fcmRegisteredForUserRef = useRef<string | null>(null);
   const lastNotifNavRef = useRef<{ key: string; time: number }>({
@@ -396,8 +399,18 @@ export default function RootLayout() {
   }, [authReady, userId, notifGranted]);
 
   // ---------- FCM token registration ----------
+  // Only after notification permission is granted: registering before that
+  // fails on iOS (no APNs token yet) and the failure was never retried, so
+  // the profile stayed without an fcm_token and pushes never arrived.
   useEffect(() => {
-    if (!authReady || !userId) return;
+    if (!authReady) return;
+    if (!userId) {
+      // Logged out: allow the next account on this phone to register fresh
+      pushRegisteredForUserRef.current = null;
+      fcmRegisteredForUserRef.current = null;
+      return;
+    }
+    if (!notifGranted) return;
     if (Platform.OS === 'web') return;
     if (fcmRegisteredForUserRef.current === userId) return;
 
@@ -448,7 +461,7 @@ export default function RootLayout() {
       cancelled = true;
       if (unsub) unsub();
     };
-  }, [authReady, userId]);
+  }, [authReady, userId, notifGranted]);
 
   // Which notification taps we react to: calls + chat / follow / connect etc.
   const isHandledTap = (d?: Record<string, any>) =>
@@ -486,6 +499,53 @@ export default function RootLayout() {
 
     return () => sub.remove();
   }, []);
+
+  // Foreground FCM messages are NOT displayed by Android/iOS automatically.
+  // Without this, message/follow notifications silently vanished whenever
+  // the app was open (e.g. sitting on the home tab). Call pushes are handled
+  // by CallContext, so they are skipped here.
+  useEffect(() => {
+    if (Platform.OS === 'web' || !userId) return;
+    const unsub = onForegroundMessage(async (raw: any) => {
+      let d = raw;
+      if (raw && !raw.screen && typeof raw.body === 'string') {
+        try {
+          d = { ...raw, ...JSON.parse(raw.body) };
+        } catch {}
+      }
+      if (!d || d.screen === 'call' || d.screen === 'call_cancel') return;
+      const title = d.title ? String(d.title) : 'Airalance';
+      const body = d.body && typeof d.body === 'string' && !d.body.startsWith('{')
+        ? String(d.body)
+        : d.message
+        ? String(d.message)
+        : '';
+      if (!body && !d.title) return;
+      // Already looking at this chat → no banner needed
+      if (
+        d.screen === 'chat' &&
+        d.chatId &&
+        pathnameRef.current === `/chat/${String(d.chatId)}`
+      ) {
+        return;
+      }
+      try {
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title,
+            body,
+            sound: 'default',
+            data: d,
+            ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
+          },
+          trigger: null,
+        });
+      } catch (err) {
+        console.warn('[notif] Foreground display failed:', err);
+      }
+    });
+    return () => unsub();
+  }, [userId]);
 
   // FCM (Firebase) notification taps — these do NOT reach expo-notifications
   // listeners, so handle them here too (duplicates are filtered by lastNotifNavRef)

@@ -175,6 +175,12 @@ if (Platform.OS !== 'web') {
             hasVideo
           );
           console.log('[bg] ✅ CallKeep displayed:', data.callId, callerName);
+          // Confirm to the server so it does not also send the alert
+          // safety-net notification for the same call.
+          try {
+            const cn = require('./lib/callNotification');
+            await cn.ackRinging(String(data.callId));
+          } catch {}
         } catch (err) {
           console.warn('[bg] CallKeep display error:', err);
         }

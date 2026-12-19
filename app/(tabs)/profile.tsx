@@ -52,6 +52,7 @@ import {
 } from '../../lib/auth';
 import { subscribeNetwork, isOnline } from '../../lib/network';
 import { dbWipeAll } from '../../lib/db';
+import { clearPushTokens } from '../../lib/pushTokens';
 import Avatar from '../../components/Avatar';
 import VerifiedBadge from '../../components/VerifiedBadge';
 import StatusRing from '../../components/StatusRing';
@@ -1136,6 +1137,7 @@ export default function ProfileScreen() {
         } catch (err) {
           console.warn('[logout] SQLite wipe failed:', err);
         }
+        await clearPushTokens(myIdRef.current);
         invalidateUserIdCache();
         try {
           await supabase.auth.signOut();

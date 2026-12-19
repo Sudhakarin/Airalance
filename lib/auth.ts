@@ -37,10 +37,12 @@ export async function getCurrentUserId(): Promise<string | null> {
       console.warn('[auth] getSession failed:', err);
     }
 
-    // ✅ Session null → don't hit network. Return null now.
-    // onAuthStateChange will fire and call setUserIdCache() when session is ready.
+    // Session may simply not be restored yet at cold start. Do NOT cache
+    // null: callers such as the incoming-call listener would otherwise keep
+    // seeing "logged out" for the whole app session and never subscribe.
+    // The next call re-reads the local session (still no network request).
     cachedUserId = null;
-    cacheInitialized = true;
+    cacheInitialized = false;
     return null;
   })();
 
@@ -60,7 +62,8 @@ export async function getCurrentUserId(): Promise<string | null> {
  */
 export function setUserIdCache(id: string | null) {
   cachedUserId = id;
-  cacheInitialized = true;
+  // Only a real user id is cacheable; null may just mean "not restored yet".
+  cacheInitialized = !!id;
   initPromise = null;
 }
 
