@@ -1,0 +1,56 @@
+name: Upgrade to API 36
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install and upgrade Expo
+        run: |
+          npm install --legacy-peer-deps
+          MAJOR=$(node -p "require('expo/package.json').version.split('.')[0]")
+          if [ "$MAJOR" -lt 54 ]; then
+            npm install expo@^54.0.0 --legacy-peer-deps
+            npx expo install --fix -- --legacy-peer-deps
+          fi
+
+      - name: Update app.json
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+          const json = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+          const e = json.expo;
+          const p = e.plugins.find(x => Array.isArray(x) && x[0] === 'expo-build-properties');
+          Object.assign(p[1].android, {
+            compileSdkVersion: 36,
+            targetSdkVersion: 36,
+            usesCleartextTraffic: false
+          });
+          e.android.edgeToEdgeEnabled = true;
+          e.android.versionCode += 1;
+          e.version = '1.0.5';
+          fs.writeFileSync('app.json', JSON.stringify(json, null, 2) + '\n');
+          EOF
+
+      - name: Check project
+        run: npx expo-doctor || true
+
+      - name: Push to new branch
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git checkout -b upgrade-api36
+          git add package.json package-lock.json app.json
+          git commit -m "Upgrade to Android API 36"
+          git push origin upgrade-api36
